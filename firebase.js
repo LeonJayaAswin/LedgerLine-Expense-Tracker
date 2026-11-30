@@ -6,7 +6,7 @@ import {
   updateProfile,
 } from 'firebase/auth';
 import {
-  collection, deleteDoc, doc, getDoc, getDocFromServer, getDocs, getDocsFromServer, initializeFirestore, onSnapshot,
+  collection, deleteDoc, doc, enableNetwork, getDocFromCache, getDocFromServer, getDocsFromCache, getDocsFromServer, initializeFirestore, onSnapshot,
   persistentLocalCache, persistentMultipleTabManager, serverTimestamp, setDoc,
 } from 'firebase/firestore';
 
@@ -44,17 +44,21 @@ export const updateAccountName = name => updateProfile(auth.currentUser, { displ
 export function watchUserData(uid, onData, onError) {
   const data = { transactions: [], budgets: {}, theme: 'light', fontSize: 'medium', defaultPayment: 'UPI', cashflowStyle: 'bar', compactMode: false, profilePhoto: '', customCategories: { expense: [], income: [] } };
   const ready = new Set();
+  const serverReady = new Set();
   const emit = key => snapshot => {
     if (key === 'transactions') data.transactions = snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
     if (key === 'budgets') data.budgets = snapshot.exists() ? (snapshot.data().values || {}) : {};
     if (key === 'settings' && snapshot.exists()) Object.assign(data, snapshot.data());
     ready.add(key);
-    if (ready.size === 3) onData(structuredClone(data));
+    if (snapshot.metadata.fromCache) serverReady.delete(key);
+    else serverReady.add(key);
+    if (ready.size === 3) onData(structuredClone(data), { fromCache: serverReady.size !== 3 });
   };
   const fail = error => onError(error);
-  const stopTransactions = onSnapshot(collection(db, 'users', uid, 'transactions'), emit('transactions'), fail);
-  const stopBudgets = onSnapshot(doc(db, 'users', uid, 'budgets', 'main'), emit('budgets'), fail);
-  const stopSettings = onSnapshot(doc(db, 'users', uid, 'settings', 'preferences'), emit('settings'), fail);
+  const snapshotOptions = { includeMetadataChanges: true };
+  const stopTransactions = onSnapshot(collection(db, 'users', uid, 'transactions'), snapshotOptions, emit('transactions'), fail);
+  const stopBudgets = onSnapshot(doc(db, 'users', uid, 'budgets', 'main'), snapshotOptions, emit('budgets'), fail);
+  const stopSettings = onSnapshot(doc(db, 'users', uid, 'settings', 'preferences'), snapshotOptions, emit('settings'), fail);
   return () => { stopTransactions(); stopBudgets(); stopSettings(); };
 }
 
@@ -64,18 +68,32 @@ export async function fetchUserData(uid) {
   const settingsRef = doc(db, 'users', uid, 'settings', 'preferences');
   let transactionsSnapshot, budgetsSnapshot, settingsSnapshot, fromCache = false;
   try {
+    await enableNetwork(db);
     [transactionsSnapshot, budgetsSnapshot, settingsSnapshot] = await Promise.all([
       getDocsFromServer(transactionsRef), getDocFromServer(budgetsRef), getDocFromServer(settingsRef),
     ]);
   } catch (serverError) {
-    try {
-      [transactionsSnapshot, budgetsSnapshot, settingsSnapshot] = await Promise.all([
-        getDocs(transactionsRef), getDoc(budgetsRef), getDoc(settingsRef),
-      ]);
-      fromCache = transactionsSnapshot.metadata.fromCache || budgetsSnapshot.metadata.fromCache || settingsSnapshot.metadata.fromCache;
-    } catch {
-      throw serverError;
-    }
+    const cached = read => read.then(snapshot => ({ snapshot, complete: true })).catch(() => ({ snapshot: null, complete: false }));
+    const [transactionsCache, budgetsCache, settingsCache] = await Promise.all([
+      cached(getDocsFromCache(transactionsRef)), cached(getDocFromCache(budgetsRef)), cached(getDocFromCache(settingsRef)),
+    ]);
+    transactionsSnapshot = transactionsCache.snapshot;
+    budgetsSnapshot = budgetsCache.snapshot;
+    settingsSnapshot = settingsCache.snapshot;
+    fromCache = true;
+    const cacheAvailable = {
+      transactions: transactionsCache.complete,
+      budgets: budgetsCache.complete,
+      settings: settingsCache.complete,
+    };
+    const data = {
+      transactions: transactionsSnapshot?.docs.map(item => ({ id: item.id, ...item.data() })) || [],
+      budgets: budgetsSnapshot?.exists() ? (budgetsSnapshot.data().values || {}) : {},
+      theme: 'light', fontSize: 'medium', defaultPayment: 'UPI', cashflowStyle: 'bar',
+      compactMode: false, profilePhoto: '', customCategories: { expense: [], income: [] },
+    };
+    if (settingsSnapshot?.exists()) Object.assign(data, settingsSnapshot.data());
+    return { data, fromCache, cacheAvailable, serverError };
   }
   const data = {
     transactions: transactionsSnapshot.docs.map(item => ({ id: item.id, ...item.data() })),
@@ -84,7 +102,7 @@ export async function fetchUserData(uid) {
     compactMode: false, profilePhoto: '', customCategories: { expense: [], income: [] },
   };
   if (settingsSnapshot.exists()) Object.assign(data, settingsSnapshot.data());
-  return { data, fromCache };
+  return { data, fromCache, cacheAvailable: { transactions: true, budgets: true, settings: true }, serverError: null };
 }
 
 export async function syncUserData(uid, next, previous = { transactions: [], budgets: {}, theme: 'light' }) {
