@@ -1,7 +1,8 @@
   'use strict';
   import { firebaseEnabled, watchAuth, watchUserData, syncUserData, signInEmail, createEmailAccount, signInGoogle, resetPassword, logOut, updateAccountName } from './firebase.js';
   if(location.hostname==='127.0.0.1'&&location.port==='5173')location.replace(`${location.protocol}//localhost:${location.port}${location.pathname}${location.search}${location.hash}`);
-  const KEY='ledgerline.expense-tracker.v1';
+  const KEY='ledgerline.expense-tracker.v1',localBackupKey=uid=>`${KEY}:pending-upload:${uid}`;
+  const readLocalBackup=uid=>{try{return JSON.parse(localStorage.getItem(localBackupKey(uid))||'null')}catch{return null}};
   const categories={Food:['◒','#ff9b57'],Transport:['↗','#80cfff'],Shopping:['◇','#b7a4ff'],Entertainment:['♫','#ff8eb3'],Health:['✚','#82c889'],Bills:['▤','#edc95b'],Education:['⌂','#68d1d2'],Travel:['✈','#ff765e'],Other:['◌','#aab1ad'],Salary:['＋','#a3ff12'],Freelance:['✳','#80cfff'],Business:['⌘','#b7a4ff'],Investment:['↗','#ff9b57'],Gift:['♡','#ff8eb3']};
   const now=new Date(),monthKey=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`,today=()=>new Date().toISOString().slice(0,10),fmtMonth=m=>new Date(`${m}-01T12:00:00`).toLocaleDateString('en-IN',{month:'long',year:'numeric'}),money=n=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:0}).format(n||0),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const seed=()=>({currency:'INR',theme:'light',fontSize:'medium',defaultPayment:'UPI',cashflowStyle:'bar',compactMode:false,profilePhoto:'',customCategories:{expense:[],income:[]},budgets:{},transactions:[]});
@@ -83,3 +84,45 @@
 
 
 
+
+  async function restoreLocalBackup(){
+    if(!currentUser)return;
+    const backup=readLocalBackup(currentUser.uid);
+    if(!backup)return toast('No saved browser records are waiting to import.');
+    const transactions=new Map();
+    for(const item of [...(backup.transactions||[]),...(cloudState.transactions||[])])transactions.set(item.id,item);
+    const customCategories={};
+    for(const type of ['expense','income'])customCategories[type]=[...new Set([...(backup.customCategories?.[type]||[]),...(cloudState.customCategories?.[type]||[])])];
+    const cloudHasRecords=(cloudState.transactions||[]).length>0||Object.keys(cloudState.budgets||{}).length>0;
+    const merged={...(cloudHasRecords?backup:cloudState),...(cloudHasRecords?cloudState:backup),transactions:[...transactions.values()],budgets:{...(backup.budgets||{}),...(cloudState.budgets||{})},customCategories};
+    const button=document.getElementById('restoreLocalBackup');
+    if(button)button.disabled=true;
+    try{
+      await syncUserData(currentUser.uid,merged,cloudState);
+      cloudState=structuredClone(merged);
+      localStorage.removeItem(localBackupKey(currentUser.uid));
+      applyCloudData(merged);
+      toast('Saved browser records are now in your Firebase account.');
+    }catch(error){
+      if(button)button.disabled=false;
+      toast(`Could not import these records: ${authError(error)}`);
+    }
+  }
+
+  document.addEventListener('click',event=>{
+    if(event.target.closest?.('#skipImport')&&currentUser){
+      localStorage.setItem(localBackupKey(currentUser.uid),JSON.stringify(state));
+    }
+  },true);
+  const localBackupObserver=new MutationObserver(()=>{
+    if(view!=='settings'||!currentUser||document.getElementById('restoreLocalBackup'))return;
+    const backup=readLocalBackup(currentUser.uid),grid=app.querySelector('.settings-grid');
+    if(!backup||!grid)return;
+    const card=document.createElement('section');
+    card.className='panel settings-panel';
+    const txCount=(backup.transactions||[]).length;
+    card.innerHTML=`<div class="panel-head"><div><div class="panel-title">Records saved on this device</div><div class="panel-subtitle">${txCount} transaction${txCount===1?'':'s'} are still saved here and have not been imported into Firebase.</div></div></div><button class="button-primary" id="restoreLocalBackup" type="button">Import saved records to my account</button>`;
+    grid.insertAdjacentElement('afterend',card);
+    document.getElementById('restoreLocalBackup').onclick=restoreLocalBackup;
+  });
+  localBackupObserver.observe(app,{childList:true,subtree:true});
