@@ -1,5 +1,5 @@
   'use strict';
-  import { firebaseEnabled, watchAuth, watchUserData, syncUserData, signInEmail, createEmailAccount, signInGoogle, resetPassword, logOut, updateAccountName } from './firebase.js';
+  import { firebaseEnabled, watchAuth, watchUserData, fetchUserData, syncUserData, signInEmail, createEmailAccount, signInGoogle, resetPassword, logOut, updateAccountName } from './firebase.js';
   if(location.hostname==='127.0.0.1'&&location.port==='5173')location.replace(`${location.protocol}//localhost:${location.port}${location.pathname}${location.search}${location.hash}`);
   const KEY='ledgerline.expense-tracker.v1',localBackupKey=uid=>`${KEY}:pending-upload:${uid}`;
   const readLocalBackup=uid=>{try{return JSON.parse(localStorage.getItem(localBackupKey(uid))||'null')}catch{return null}};
@@ -157,3 +157,49 @@
   const storageNoticeObserver=new MutationObserver(refreshStorageNotice);
   storageNoticeObserver.observe(app,{childList:true,subtree:true,characterData:true});
   refreshStorageNotice();
+
+  async function importFirebaseAccountData(){
+    if(!currentUser)return;
+    const button=document.getElementById('importFirebaseData');
+    if(button)button.disabled=true;
+    try{
+      await cloudWriteQueue;
+      const remote=await fetchUserData(currentUser.uid);
+      const hasRemoteRecords=remote.transactions.length>0||Object.keys(remote.budgets).length>0;
+      const hasDeviceRecords=(state.transactions||[]).length>0||Object.keys(state.budgets||{}).length>0;
+      if(!hasRemoteRecords){
+        if(hasDeviceRecords){
+          if(!readLocalBackup(currentUser.uid))localStorage.setItem(localBackupKey(currentUser.uid),JSON.stringify(state));
+          render();
+          toast('This Firebase account has no transactions or budgets yet. Your device records are still saved here.');
+        }else{
+          cloudState=structuredClone(remote);
+          applyCloudData(remote);
+          toast('No transactions or budgets are stored in this Firebase account yet.');
+        }
+        return;
+      }
+      const remoteIds=new Set(remote.transactions.map(item=>item.id));
+      const hasDeviceOnlyRecords=(state.transactions||[]).some(item=>!remoteIds.has(item.id))||Object.keys(state.budgets||{}).some(key=>!(key in (remote.budgets||{})));
+      if(hasDeviceOnlyRecords&&!readLocalBackup(currentUser.uid))localStorage.setItem(localBackupKey(currentUser.uid),JSON.stringify(state));
+      cloudState=structuredClone(remote);
+      applyCloudData(remote);
+      toast(`Imported ${remote.transactions.length} transactions and ${Object.keys(remote.budgets).length} budget entries from Firebase.`);
+    }catch(error){
+      toast(`Could not import from Firebase: ${authError(error)}`);
+    }finally{
+      const currentButton=document.getElementById('importFirebaseData');
+      if(currentButton)currentButton.disabled=false;
+    }
+  }
+  const firebaseImportObserver=new MutationObserver(()=>{
+    if(view!=='settings'||!currentUser||document.getElementById('importFirebaseData'))return;
+    const grid=app.querySelector('.settings-grid');
+    if(!grid)return;
+    const card=document.createElement('section');
+    card.className='panel settings-panel';
+    card.innerHTML=`<div class="panel-head"><div><div class="panel-title">Firebase account data</div><div class="panel-subtitle">Fetch the latest records from the account you are signed in to. Device-only records are kept safe.</div></div></div><button class="button-secondary" id="importFirebaseData" type="button">Import data from Firebase</button>`;
+    grid.insertAdjacentElement('afterend',card);
+    document.getElementById('importFirebaseData').onclick=importFirebaseAccountData;
+  });
+  firebaseImportObserver.observe(app,{childList:true,subtree:true});

@@ -6,7 +6,7 @@ import {
   updateProfile,
 } from 'firebase/auth';
 import {
-  collection, deleteDoc, doc, initializeFirestore, onSnapshot,
+  collection, deleteDoc, doc, getDocFromServer, getDocsFromServer, initializeFirestore, onSnapshot,
   persistentLocalCache, persistentMultipleTabManager, serverTimestamp, setDoc,
 } from 'firebase/firestore';
 
@@ -56,6 +56,22 @@ export function watchUserData(uid, onData, onError) {
   const stopBudgets = onSnapshot(doc(db, 'users', uid, 'budgets', 'main'), emit('budgets'), fail);
   const stopSettings = onSnapshot(doc(db, 'users', uid, 'settings', 'preferences'), emit('settings'), fail);
   return () => { stopTransactions(); stopBudgets(); stopSettings(); };
+}
+
+export async function fetchUserData(uid) {
+  const [transactionsSnapshot, budgetsSnapshot, settingsSnapshot] = await Promise.all([
+    getDocsFromServer(collection(db, 'users', uid, 'transactions')),
+    getDocFromServer(doc(db, 'users', uid, 'budgets', 'main')),
+    getDocFromServer(doc(db, 'users', uid, 'settings', 'preferences')),
+  ]);
+  const data = {
+    transactions: transactionsSnapshot.docs.map(item => ({ id: item.id, ...item.data() })),
+    budgets: budgetsSnapshot.exists() ? (budgetsSnapshot.data().values || {}) : {},
+    theme: 'light', fontSize: 'medium', defaultPayment: 'UPI', cashflowStyle: 'bar',
+    compactMode: false, profilePhoto: '', customCategories: { expense: [], income: [] },
+  };
+  if (settingsSnapshot.exists()) Object.assign(data, settingsSnapshot.data());
+  return data;
 }
 
 export async function syncUserData(uid, next, previous = { transactions: [], budgets: {}, theme: 'light' }) {
