@@ -164,18 +164,20 @@
     if(button)button.disabled=true;
     try{
       await cloudWriteQueue;
-      const remote=await fetchUserData(currentUser.uid);
+      const {data:remote,fromCache}=await fetchUserData(currentUser.uid);
       const hasRemoteRecords=remote.transactions.length>0||Object.keys(remote.budgets).length>0;
       const hasDeviceRecords=(state.transactions||[]).length>0||Object.keys(state.budgets||{}).length>0;
       if(!hasRemoteRecords){
         if(hasDeviceRecords){
           if(!readLocalBackup(currentUser.uid))localStorage.setItem(localBackupKey(currentUser.uid),JSON.stringify(state));
           render();
-          toast('This Firebase account has no transactions or budgets yet. Your device records are still saved here.');
-        }else{
+          toast(fromCache?'No Firebase records are available in this device cache. Your device data is still saved here; reconnect and try again.':'This Firebase account has no transactions or budgets yet. Your device records are still saved here.');
+        }else if(!fromCache){
           cloudState=structuredClone(remote);
           applyCloudData(remote);
           toast('No transactions or budgets are stored in this Firebase account yet.');
+        }else{
+          toast('No Firebase records are available in this device cache. Connect to the internet and try again.');
         }
         return;
       }
@@ -184,7 +186,7 @@
       if(hasDeviceOnlyRecords&&!readLocalBackup(currentUser.uid))localStorage.setItem(localBackupKey(currentUser.uid),JSON.stringify(state));
       cloudState=structuredClone(remote);
       applyCloudData(remote);
-      toast(`Imported ${remote.transactions.length} transactions and ${Object.keys(remote.budgets).length} budget entries from Firebase.`);
+      toast(fromCache?`Imported ${remote.transactions.length} transactions and ${Object.keys(remote.budgets).length} budget entries from this device's Firebase cache. Reconnect to check for newer data.`:`Imported ${remote.transactions.length} transactions and ${Object.keys(remote.budgets).length} budget entries from Firebase.`);
     }catch(error){
       toast(`Could not import from Firebase: ${authError(error)}`);
     }finally{

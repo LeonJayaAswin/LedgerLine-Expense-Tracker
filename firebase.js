@@ -6,7 +6,7 @@ import {
   updateProfile,
 } from 'firebase/auth';
 import {
-  collection, deleteDoc, doc, getDocFromServer, getDocsFromServer, initializeFirestore, onSnapshot,
+  collection, deleteDoc, doc, getDoc, getDocFromServer, getDocs, getDocsFromServer, initializeFirestore, onSnapshot,
   persistentLocalCache, persistentMultipleTabManager, serverTimestamp, setDoc,
 } from 'firebase/firestore';
 
@@ -59,11 +59,24 @@ export function watchUserData(uid, onData, onError) {
 }
 
 export async function fetchUserData(uid) {
-  const [transactionsSnapshot, budgetsSnapshot, settingsSnapshot] = await Promise.all([
-    getDocsFromServer(collection(db, 'users', uid, 'transactions')),
-    getDocFromServer(doc(db, 'users', uid, 'budgets', 'main')),
-    getDocFromServer(doc(db, 'users', uid, 'settings', 'preferences')),
-  ]);
+  const transactionsRef = collection(db, 'users', uid, 'transactions');
+  const budgetsRef = doc(db, 'users', uid, 'budgets', 'main');
+  const settingsRef = doc(db, 'users', uid, 'settings', 'preferences');
+  let transactionsSnapshot, budgetsSnapshot, settingsSnapshot, fromCache = false;
+  try {
+    [transactionsSnapshot, budgetsSnapshot, settingsSnapshot] = await Promise.all([
+      getDocsFromServer(transactionsRef), getDocFromServer(budgetsRef), getDocFromServer(settingsRef),
+    ]);
+  } catch (serverError) {
+    try {
+      [transactionsSnapshot, budgetsSnapshot, settingsSnapshot] = await Promise.all([
+        getDocs(transactionsRef), getDoc(budgetsRef), getDoc(settingsRef),
+      ]);
+      fromCache = transactionsSnapshot.metadata.fromCache || budgetsSnapshot.metadata.fromCache || settingsSnapshot.metadata.fromCache;
+    } catch {
+      throw serverError;
+    }
+  }
   const data = {
     transactions: transactionsSnapshot.docs.map(item => ({ id: item.id, ...item.data() })),
     budgets: budgetsSnapshot.exists() ? (budgetsSnapshot.data().values || {}) : {},
@@ -71,7 +84,7 @@ export async function fetchUserData(uid) {
     compactMode: false, profilePhoto: '', customCategories: { expense: [], income: [] },
   };
   if (settingsSnapshot.exists()) Object.assign(data, settingsSnapshot.data());
-  return data;
+  return { data, fromCache };
 }
 
 export async function syncUserData(uid, next, previous = { transactions: [], budgets: {}, theme: 'light' }) {
