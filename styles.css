@@ -75,6 +75,7 @@ button{color:var(--ink)}
 .dark .button-secondary,.dark .icon-button,.dark .month-select,.dark .filter-select,.dark .search-box{background:#222823;color:var(--ink);border-color:#414a42}
 .dark .button-primary{background:var(--lime);color:#171918;border-color:#a3ff12;box-shadow:3px 3px 0 #080a08}
 .dark .button-primary:hover{color:#171918}
+.dark .quick-add,.dark .quick-add:hover{color:#171918}
 .dark .modal{background:#1b201c;color:var(--ink);border-color:#626b62}
 .dark .modal-close{color:var(--ink)}
 .dark .field input,.dark .field select,.dark .field textarea,.dark .export-options select,.dark .export-options input{background:#242a25;color:var(--ink);border-color:#414a42;color-scheme:dark}
