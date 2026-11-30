@@ -126,3 +126,34 @@
     document.getElementById('restoreLocalBackup').onclick=restoreLocalBackup;
   });
   localBackupObserver.observe(app,{childList:true,subtree:true});
+
+  function refreshStorageNotice(){
+    const card=document.querySelector('.safe-card');
+    if(!card)return;
+    const title=card.querySelector('b'),detail=card.querySelector('p');
+    const message=document.getElementById('cloudLoadingMessage')?.textContent||'';
+    const backup=currentUser?readLocalBackup(currentUser.uid):null;
+    let heading='Sign in to sync your data',description='Records on this device are not in your account yet.';
+    if(app.querySelector('#importLocal')){
+      heading='Import this device to sync';
+      description='Your existing records are still saved here.';
+    }else if(backup){
+      const count=(backup.transactions||[]).length;
+      heading='Device records need importing';
+      description=`${count} transaction${count===1?'':'s'} are saved here. Import from Settings.`;
+    }else if(message.startsWith('Could not connect')){
+      heading='Cloud sync unavailable';
+      description='Your account data could not be reached. Retry the connection.';
+    }else if(currentUser&&cloudReady){
+      heading='Connected to your account';
+      description='Your Firebase records sync across devices.';
+    }else if(currentUser){
+      heading='Connecting your account';
+      description='Checking your saved cloud records…';
+    }
+    if(title)title.textContent=heading;
+    if(detail)detail.textContent=description;
+  }
+  const storageNoticeObserver=new MutationObserver(refreshStorageNotice);
+  storageNoticeObserver.observe(app,{childList:true,subtree:true,characterData:true});
+  refreshStorageNotice();
